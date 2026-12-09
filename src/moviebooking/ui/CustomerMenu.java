@@ -1,6 +1,7 @@
 package moviebooking.ui;
 
 import moviebooking.model.Booking;
+import moviebooking.model.BookingStatus;
 import moviebooking.model.Customer;
 import moviebooking.model.Movie;
 import moviebooking.model.Seat;
@@ -24,9 +25,11 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
+import javax.swing.JTable;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.WindowConstants;
+import javax.swing.table.DefaultTableModel;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
@@ -38,6 +41,7 @@ import java.awt.Insets;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,7 +51,7 @@ import java.util.Map;
  *
  * Tabs across the top are the menu choices:
  *   Browse          - movie list on the left, details + showtimes on the right
- *   Booking History - placeholder for now
+ *   Booking History - table of the customer's bookings
  *
  * Picking a showtime and clicking "Select Seats" opens the seat map,
  * where the customer picks seats and books them.
@@ -100,6 +104,17 @@ public class CustomerMenu {
     private JDialog seatDialog;
     private final Map<Seat, JButton> seatButtons = new HashMap<>();
     private final JLabel seatSummaryLabel = new JLabel(" ");
+
+    // Booking History tab: one row per booking, newest first
+    private final DefaultTableModel historyModel = new DefaultTableModel(
+            new String[] {"Booking", "Movie", "Date", "Time", "Theater", "Seats", "Total", "Status"}, 0) {
+        @Override
+        public boolean isCellEditable(int row, int column) {
+            return false;   // the table is only for viewing
+        }
+    };
+    private final JTable historyTable = new JTable(historyModel);
+    private final JLabel historyInfoLabel = new JLabel(" ");
     private final JButton bookButton = new JButton("Book Seats");
 
     public CustomerMenu(Customer customer, ScheduleService scheduleService, BookingService bookingService) {
@@ -131,8 +146,9 @@ public class CustomerMenu {
     public void menuChoice(int choice) {
         if (choice == BROWSE) {
             showAllMovies(scheduleService.getAllMovies());
+        } else if (choice == BOOKING_HISTORY) {
+            showBookings(bookingService.getBookingHistory(customer));
         }
-        // BOOKING_HISTORY will be handled when booking history is built
     }
 
     // View Showtimes: called when the customer clicks a movie in the list
@@ -264,6 +280,35 @@ public class CustomerMenu {
             if (showtime.getStart().toLocalDate().equals(date)) {
                 showtimeModel.addElement(showtime);
             }
+        }
+    }
+
+    // Fills the Booking History table, newest booking at the top
+    private void showBookings(List<Booking> bookings) {
+        List<Booking> newestFirst = new ArrayList<>(bookings);
+        Collections.reverse(newestFirst);
+
+        historyModel.setRowCount(0);
+        for (Booking b : newestFirst) {
+            Showtime s = b.getShowtime();
+            String status;
+            if (b.getStatus() == BookingStatus.CANCELLED) {
+                status = "Cancelled";
+            } else if (s.hasStarted()) {
+                status = "Confirmed (past)";
+            } else {
+                status = "Confirmed";
+            }
+            historyModel.addRow(new Object[] {
+                    b.getId(), s.getMovie().getTitle(), s.getStart().format(DATE_FORMAT),
+                    s.getStart().format(TIME_FORMAT), s.getTheater().getName(), seatNames(b.getSeats()),
+                    "$" + String.format("%.2f", b.getTotalPrice()), status});
+        }
+
+        if (newestFirst.isEmpty()) {
+            historyInfoLabel.setText("You have no bookings yet.");
+        } else {
+            historyInfoLabel.setText(newestFirst.size() + " booking(s)");
         }
     }
 
@@ -456,9 +501,14 @@ public class CustomerMenu {
     }
 
     private JPanel buildHistoryTab() {
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.add(new JLabel("Booking history is coming soon.", SwingConstants.CENTER),
-                BorderLayout.CENTER);
+        historyTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        historyTable.getTableHeader().setReorderingAllowed(false);
+        historyTable.setRowHeight(24);
+
+        JPanel panel = new JPanel(new BorderLayout(0, 10));
+        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        panel.add(new JScrollPane(historyTable), BorderLayout.CENTER);
+        panel.add(historyInfoLabel, BorderLayout.SOUTH);
         return panel;
     }
 

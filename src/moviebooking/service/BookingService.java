@@ -7,12 +7,13 @@ import moviebooking.model.Seat;
 import moviebooking.model.Showtime;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 /**
- * Creates bookings for customers.
+ * Creates and lists bookings for customers.
  * Matches the BookingService box in our class diagram.
  *
  * All the booking rules are checked here, so the screen can't create
@@ -70,6 +71,14 @@ public class BookingService {
         s.bookSeats(seats);
         c.addBooking(b);
         return b;
+    }
+
+    // Booking History: all of this customer's bookings, cancelled ones included
+    public List<Booking> getBookingHistory(Customer c) {
+        if (c == null) {
+            return new ArrayList<>();
+        }
+        return new ArrayList<>(c.getBookings());
     }
 
     // One more than the biggest id so far: B1, B2, B3...
