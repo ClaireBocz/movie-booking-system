@@ -1,0 +1,4 @@
+id,name,email,role
+C1,Alice,alice@nyu.edu,Customer
+C2,Bob,bob@nyu.edu,Customer
+A1,Admin,admin@nyu.edu,Admin
