@@ -2,6 +2,7 @@ package moviebooking.service;
 
 import moviebooking.data.DataStore;
 import moviebooking.model.Movie;
+import moviebooking.model.Seat;
 import moviebooking.model.Showtime;
 
 import java.util.ArrayList;
@@ -13,8 +14,7 @@ import java.util.List;
  * Matches the ScheduleService box in our class diagram.
  *
  * The menus never talk to DataStore directly; they go through this class.
- * (The admin methods like addMovie and seat methods like getAvailableSeats
- * are added by the teammates building those features.)
+ * (The admin methods like addMovie are added by the teammate building that feature.)
  */
 public class ScheduleService {
 
@@ -45,5 +45,20 @@ public class ScheduleService {
 
         result.sort(Comparator.comparing(Showtime::getStart));
         return result;
+    }
+
+    // Select Seats: every seat in the showtime's theater that nobody has booked yet
+    public List<Seat> getAvailableSeats(Showtime showtime) {
+        if (showtime == null) {
+            throw new IllegalArgumentException("Showtime cannot be null");
+        }
+
+        List<Seat> available = new ArrayList<>();
+        for (Seat seat : showtime.getTheater().getSeats()) {
+            if (showtime.isAvailable(seat)) {
+                available.add(seat);
+            }
+        }
+        return available;
     }
 }

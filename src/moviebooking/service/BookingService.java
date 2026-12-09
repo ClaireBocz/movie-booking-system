@@ -1,0 +1,87 @@
+package moviebooking.service;
+
+import moviebooking.data.DataStore;
+import moviebooking.model.Booking;
+import moviebooking.model.Customer;
+import moviebooking.model.Seat;
+import moviebooking.model.Showtime;
+
+import java.io.IOException;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Creates bookings for customers.
+ * Matches the BookingService box in our class diagram.
+ *
+ * All the booking rules are checked here, so the screen can't create
+ * a bad booking even if it forgets to check something.
+ */
+public class BookingService {
+
+    private final DataStore dataStore;
+
+    public BookingService(DataStore dataStore) {
+        this.dataStore = dataStore;
+    }
+
+    // Book Seats: checks everything first, then books the seats and saves
+    public Booking bookSeats(Customer c, Showtime s, List<Seat> seats) throws ValidationException {
+        if (c == null) {
+            throw new ValidationException("No customer is logged in.");
+        }
+        if (s == null) {
+            throw new ValidationException("Please choose a showtime first.");
+        }
+        if (seats == null || seats.isEmpty()) {
+            throw new ValidationException("Please select at least one seat.");
+        }
+        if (s.hasStarted()) {
+            throw new ValidationException("This showtime has already started.");
+        }
+
+        Set<String> chosen = new HashSet<>();
+        for (Seat seat : seats) {
+            if (!s.getTheater().getSeats().contains(seat)) {
+                throw new ValidationException("Seat " + seat.getSeatId() + " is not in "
+                        + s.getTheater().getName() + ".");
+            }
+            if (!chosen.add(seat.getSeatId())) {
+                throw new ValidationException("Seat " + seat.getSeatId() + " was selected twice.");
+            }
+            if (!s.isAvailable(seat)) {
+                throw new ValidationException("Seat " + seat.getSeatId() + " was just taken. Please pick another seat.");
+            }
+        }
+
+        double totalPrice = s.getPrice() * seats.size();
+        Booking b = new Booking(nextBookingId(), c, s, seats, totalPrice);
+
+        // Save first. If the file can't be written, undo it so nothing is half booked.
+        dataStore.addBooking(b);
+        try {
+            dataStore.save();
+        } catch (IOException e) {
+            dataStore.removeBooking(b);
+            throw new ValidationException("Could not save the booking, please try again. (" + e.getMessage() + ")");
+        }
+
+        s.bookSeats(seats);
+        c.addBooking(b);
+        return b;
+    }
+
+    // One more than the biggest id so far: B1, B2, B3...
+    private String nextBookingId() {
+        int max = 0;
+        for (Booking b : dataStore.getBookings()) {
+            try {
+                max = Math.max(max, Integer.parseInt(b.getId().substring(1)));
+            } catch (NumberFormatException e) {
+                // an id that isn't B + number can't clash with ours, so skip it
+            }
+        }
+        return "B" + (max + 1);
+    }
+}

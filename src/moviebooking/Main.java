@@ -1,6 +1,9 @@
 package moviebooking;
 
 import moviebooking.data.DataStore;
+import moviebooking.model.Customer;
+import moviebooking.model.User;
+import moviebooking.service.BookingService;
 import moviebooking.service.ScheduleService;
 import moviebooking.ui.CustomerMenu;
 
@@ -25,7 +28,30 @@ public class Main {
             }
 
             ScheduleService scheduleService = new ScheduleService(ds);
-            new CustomerMenu(scheduleService).start();
+            BookingService bookingService = new BookingService(ds);
+
+            User user = selectUser(ds);
+            if (user == null) {
+                return;   // closed the dialog, so just quit
+            }
+            if (user instanceof Customer) {
+                new CustomerMenu((Customer) user, scheduleService, bookingService).start();
+            } else {
+                // the admin screen gets plugged in here
+                JOptionPane.showMessageDialog(null, "The admin menu is coming soon.");
+            }
         });
+    }
+
+    // No passwords: the mock users from users.csv are listed and you pick one
+    private static User selectUser(DataStore ds) {
+        Object[] users = ds.getUsers().toArray();
+        if (users.length == 0) {
+            JOptionPane.showMessageDialog(null, "There are no users in users.csv.",
+                    "Error", JOptionPane.ERROR_MESSAGE);
+            return null;
+        }
+        return (User) JOptionPane.showInputDialog(null, "Who is using the system?", "Movie Booking",
+                JOptionPane.QUESTION_MESSAGE, null, users, users[0]);
     }
 }

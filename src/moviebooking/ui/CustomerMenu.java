@@ -1,13 +1,19 @@
 package moviebooking.ui;
 
+import moviebooking.model.Booking;
+import moviebooking.model.Customer;
 import moviebooking.model.Movie;
+import moviebooking.model.Seat;
 import moviebooking.model.Showtime;
+import moviebooking.service.BookingService;
 import moviebooking.service.ScheduleService;
+import moviebooking.service.ValidationException;
 
 import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JComboBox;
+import javax.swing.JDialog;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JFrame;
@@ -22,13 +28,19 @@ import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.WindowConstants;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.GridLayout;
+import java.awt.Insets;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The customer's window. Matches the CustomerMenu box in our class diagram.
@@ -36,6 +48,9 @@ import java.util.List;
  * Tabs across the top are the menu choices:
  *   Browse          - movie list on the left, details + showtimes on the right
  *   Booking History - placeholder for now
+ *
+ * Picking a showtime and clicking "Select Seats" opens the seat map,
+ * where the customer picks seats and books them.
  */
 public class CustomerMenu {
 
@@ -47,7 +62,14 @@ public class CustomerMenu {
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("EEE, MMM d");
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("h:mm a");
 
+    // Seat colors on the seat map
+    private static final Color OPEN_COLOR = new Color(230, 230, 230);
+    private static final Color TAKEN_COLOR = new Color(150, 150, 150);
+    private static final Color SELECTED_COLOR = new Color(76, 175, 80);
+
+    private final Customer customer;
     private final ScheduleService scheduleService;
+    private final BookingService bookingService;
 
     // The window and its tabs
     private final JFrame frame = new JFrame("Movie Booking");
@@ -72,8 +94,20 @@ public class CustomerMenu {
     // All upcoming showtimes of the selected movie (the dropdown filters these by date)
     private List<Showtime> movieShowtimes = new ArrayList<>();
 
-    public CustomerMenu(ScheduleService scheduleService) {
+    // Seat selection: the showtime being booked and the seats picked so far
+    private Showtime selectedShowtime;
+    private final List<Seat> selectedSeats = new ArrayList<>();
+    private JDialog seatDialog;
+    private final Map<Seat, JButton> seatButtons = new HashMap<>();
+    private final JLabel seatSummaryLabel = new JLabel(" ");
+    private final JButton bookButton = new JButton("Book Seats");
+
+    public CustomerMenu(Customer customer, ScheduleService scheduleService, BookingService bookingService) {
+        this.customer = customer;
         this.scheduleService = scheduleService;
+        this.bookingService = bookingService;
+        frame.setTitle("Movie Booking - " + customer.getName());
+        bookButton.addActionListener(e -> bookSeats());
 
         tabs.addTab("Browse", buildBrowseTab());
         tabs.addTab("Booking History", buildHistoryTab());
@@ -112,6 +146,81 @@ public class CustomerMenu {
         titleLabel.setText(movie.getTitle());
         infoLabel.setText(movie.getGenre() + "  |  " + movie.getDurationMinutes() + " min");
         showShowtimes(scheduleService.getShowtimes(movie));
+    }
+
+    // Select Seats: opens the seat map for the chosen showtime
+    public void selectShowtime(Showtime showtime) {
+        if (showtime == null) {
+            return;
+        }
+        if (showtime.hasStarted()) {
+            JOptionPane.showMessageDialog(frame, "This showtime has already started.",
+                    "Select Seats", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        selectedShowtime = showtime;
+        selectedSeats.clear();
+
+        List<Seat> available = scheduleService.getAvailableSeats(showtime);
+        if (available.isEmpty()) {
+            JOptionPane.showMessageDialog(frame, "Sorry, this showtime is sold out.",
+                    "Select Seats", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        seatDialog = new JDialog(frame, "Select Seats", true);   // true = blocks the main window until closed
+        showSeatMap(available);
+        seatDialog.pack();
+        seatDialog.setLocationRelativeTo(frame);
+        seatDialog.setVisible(true);
+    }
+
+    // Clicking an open seat adds it to the selection
+    public void selectOpenSeat(Seat seat) {
+        if (!selectedSeats.contains(seat)) {
+            selectedSeats.add(seat);
+        }
+        highlightSeat(seat);
+    }
+
+    // Book Seats: asks to confirm, then sends the booking to BookingService
+    public void bookSeats() {
+        if (selectedSeats.isEmpty()) {
+            JOptionPane.showMessageDialog(seatDialog, "Please select at least one seat.",
+                    "Book Seats", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        double total = selectedShowtime.getPrice() * selectedSeats.size();
+        String summary = "Movie:   " + selectedShowtime.getMovie().getTitle() + "\n"
+                + "Time:    " + selectedShowtime.getStart().format(DATE_FORMAT) + ", "
+                + selectedShowtime.getStart().format(TIME_FORMAT) + "\n"
+                + "Theater: " + selectedShowtime.getTheater().getName() + "\n"
+                + "Seats:   " + seatNames(selectedSeats) + "\n"
+                + "Total:   $" + String.format("%.2f", total);
+        int answer = JOptionPane.showConfirmDialog(seatDialog, summary + "\n\nConfirm this booking?",
+                "Confirm Booking", JOptionPane.YES_NO_OPTION);
+        if (answer != JOptionPane.YES_OPTION) {
+            return;
+        }
+
+        try {
+            Booking booking = bookingService.bookSeats(customer, selectedShowtime, selectedSeats);
+            JOptionPane.showMessageDialog(seatDialog, "Booking confirmed!\nYour booking ID is "
+                    + booking.getId() + ".\n\n" + summary, "Booked", JOptionPane.INFORMATION_MESSAGE);
+            seatDialog.dispose();
+        } catch (ValidationException ex) {
+            JOptionPane.showMessageDialog(seatDialog, ex.getMessage(), "Booking failed",
+                    JOptionPane.ERROR_MESSAGE);
+            if (selectedShowtime.hasStarted()) {
+                seatDialog.dispose();
+                return;
+            }
+            // the seats may have changed, so start over with a fresh map
+            selectedSeats.clear();
+            showSeatMap(scheduleService.getAvailableSeats(selectedShowtime));
+        }
     }
 
     // Fills the movie list on the left
@@ -158,6 +267,135 @@ public class CustomerMenu {
         }
     }
 
+    // Builds the seat map: open seats can be clicked, taken seats are grayed out
+    private void showSeatMap(List<Seat> availableSeats) {
+        seatButtons.clear();
+
+        JLabel screen = new JLabel("SCREEN", SwingConstants.CENTER);
+        screen.setOpaque(true);
+        screen.setBackground(Color.DARK_GRAY);
+        screen.setForeground(Color.WHITE);
+        screen.setBorder(BorderFactory.createEmptyBorder(6, 0, 6, 0));
+
+        JLabel heading = new JLabel(selectedShowtime.getMovie().getTitle() + "  |  "
+                + selectedShowtime.getStart().format(DATE_FORMAT) + ", "
+                + selectedShowtime.getStart().format(TIME_FORMAT) + "  |  "
+                + selectedShowtime.getTheater().getName() + "  |  $"
+                + String.format("%.2f", selectedShowtime.getPrice()) + " per seat", SwingConstants.CENTER);
+
+        JPanel top = new JPanel(new BorderLayout(0, 8));
+        top.add(heading, BorderLayout.NORTH);
+        top.add(screen, BorderLayout.SOUTH);
+
+        // One button per seat, in the same order the theater creates them (A1..A10, B1..B10, ...)
+        List<Seat> allSeats = selectedShowtime.getTheater().getSeats();
+        int seatsPerRow = 0;
+        for (Seat seat : allSeats) {
+            if (seat.getRow() == allSeats.get(0).getRow()) {
+                seatsPerRow++;
+            }
+        }
+        JPanel grid = new JPanel(new GridLayout(0, seatsPerRow, 4, 4));
+        for (Seat seat : allSeats) {
+            JButton button = new JButton(seat.getSeatId());
+            button.setFont(button.getFont().deriveFont(11f));
+            button.setPreferredSize(new Dimension(52, 32));
+            button.setMargin(new Insets(2, 2, 2, 2));
+            // draw our own background color, otherwise the look and feel (especially on Mac) ignores it
+            button.setContentAreaFilled(false);
+            button.setOpaque(true);
+            button.setBorder(BorderFactory.createLineBorder(Color.GRAY));
+            if (availableSeats.contains(seat)) {
+                button.setBackground(OPEN_COLOR);
+                // clicking a seat again unselects it
+                button.addActionListener(e -> {
+                    if (selectedSeats.contains(seat)) {
+                        selectedSeats.remove(seat);
+                        highlightSeat(seat);
+                    } else {
+                        selectOpenSeat(seat);
+                    }
+                });
+            } else {
+                button.setBackground(TAKEN_COLOR);
+                button.setEnabled(false);
+                button.setToolTipText("Taken");
+            }
+            seatButtons.put(seat, button);
+            grid.add(button);
+        }
+
+        JPanel legend = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 0));
+        legend.add(legendItem(OPEN_COLOR, "Open"));
+        legend.add(legendItem(SELECTED_COLOR, "Selected"));
+        legend.add(legendItem(TAKEN_COLOR, "Taken"));
+
+        JButton backButton = new JButton("Back");
+        backButton.addActionListener(e -> seatDialog.dispose());
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        buttons.add(backButton);
+        buttons.add(bookButton);
+
+        JPanel bottom = new JPanel(new BorderLayout(0, 6));
+        bottom.add(legend, BorderLayout.NORTH);
+        bottom.add(seatSummaryLabel, BorderLayout.CENTER);
+        bottom.add(buttons, BorderLayout.SOUTH);
+
+        JPanel content = new JPanel(new BorderLayout(0, 10));
+        content.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        content.add(top, BorderLayout.NORTH);
+        content.add(grid, BorderLayout.CENTER);
+        content.add(bottom, BorderLayout.SOUTH);
+
+        seatDialog.setContentPane(content);
+        updateSeatSummary();
+        seatDialog.revalidate();
+        seatDialog.repaint();
+    }
+
+    // Colors a seat green if it is selected, gray-white if not, and updates the total
+    private void highlightSeat(Seat seat) {
+        JButton button = seatButtons.get(seat);
+        if (button != null) {
+            boolean selected = selectedSeats.contains(seat);
+            button.setBackground(selected ? SELECTED_COLOR : OPEN_COLOR);
+            button.setForeground(selected ? Color.WHITE : Color.BLACK);
+        }
+        updateSeatSummary();
+    }
+
+    // "Selected: A5, A6   Total: $30.00"
+    private void updateSeatSummary() {
+        if (selectedSeats.isEmpty()) {
+            seatSummaryLabel.setText("Click the seats you want.");
+            bookButton.setEnabled(false);
+        } else {
+            double total = selectedShowtime.getPrice() * selectedSeats.size();
+            seatSummaryLabel.setText("Selected: " + seatNames(selectedSeats)
+                    + "      Total: $" + String.format("%.2f", total));
+            bookButton.setEnabled(true);
+        }
+    }
+
+    private String seatNames(List<Seat> seats) {
+        List<String> names = new ArrayList<>();
+        for (Seat seat : seats) {
+            names.add(seat.getSeatId());
+        }
+        return String.join(", ", names);
+    }
+
+    private JPanel legendItem(Color color, String text) {
+        JLabel box = new JLabel("    ");
+        box.setOpaque(true);
+        box.setBackground(color);
+        box.setBorder(BorderFactory.createLineBorder(Color.GRAY));
+        JPanel item = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        item.add(box);
+        item.add(new JLabel(text));
+        return item;
+    }
+
     // ------------------------------------------------------------ layout
 
     private JPanel buildBrowseTab() {
@@ -198,9 +436,7 @@ public class CustomerMenu {
 
         // Right bottom: button to continue to seat selection
         selectSeatsButton.setEnabled(false);          // only on once a showtime is picked
-        selectSeatsButton.addActionListener(e ->
-                // TODO: teammate's Select Seats screen goes here
-                JOptionPane.showMessageDialog(frame, "Seat selection is coming soon."));
+        selectSeatsButton.addActionListener(e -> selectShowtime(showtimeList.getSelectedValue()));
         JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         buttonRow.add(selectSeatsButton);
 

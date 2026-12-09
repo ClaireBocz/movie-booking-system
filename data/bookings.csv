@@ -1,0 +1,3 @@
+id,customerId,showtimeId,seatIds,totalPrice,status
+B1,C2,S7,E7;F7;F5,37.50,CONFIRMED
+B2,C2,S54,F9;F8;F7,45.00,CONFIRMED
