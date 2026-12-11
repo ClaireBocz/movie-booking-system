@@ -2,6 +2,7 @@ package moviebooking.service;
 
 import moviebooking.data.DataStore;
 import moviebooking.model.Booking;
+import moviebooking.model.BookingStatus;
 import moviebooking.model.Customer;
 import moviebooking.model.Seat;
 import moviebooking.model.Showtime;
@@ -79,6 +80,39 @@ public class BookingService {
             return new ArrayList<>();
         }
         return new ArrayList<>(c.getBookings());
+    }
+
+    // Cancel Booking: checks the rules, frees the seats, marks the booking cancelled, saves.
+    // The booking is not deleted, so it still shows in the history as "Cancelled".
+    public void cancelBooking(Customer c, Booking b) throws ValidationException {
+        if (c == null) {
+            throw new ValidationException("No customer is logged in.");
+        }
+        if (b == null) {
+            throw new ValidationException("Please select a booking to cancel.");
+        }
+        if (b.getCustomer() != c) {
+            throw new ValidationException("You can only cancel your own bookings.");
+        }
+        if (b.getStatus() == BookingStatus.CANCELLED) {
+            throw new ValidationException("This booking is already cancelled.");
+        }
+        if (b.getShowtime().hasStarted()) {
+            throw new ValidationException("This showtime has already started, so it can't be cancelled.");
+        }
+
+        Showtime s = b.getShowtime();
+        s.releaseSeats(b.getSeats());              // seats become available again
+        b.setStatus(BookingStatus.CANCELLED);
+
+        // Save. If the file can't be written, undo both changes so nothing is half cancelled.
+        try {
+            dataStore.save();
+        } catch (IOException e) {
+            b.setStatus(BookingStatus.CONFIRMED);
+            s.bookSeats(b.getSeats());
+            throw new ValidationException("Could not save the cancellation, please try again. (" + e.getMessage() + ")");
+        }
     }
 
     // One more than the biggest id so far: B1, B2, B3...
