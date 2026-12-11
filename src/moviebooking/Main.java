@@ -2,6 +2,8 @@ package moviebooking;
 
 import moviebooking.data.DataStore;
 import moviebooking.model.Customer;
+import moviebooking.model.Admin;
+import moviebooking.ui.AdminMenu;
 import moviebooking.model.User;
 import moviebooking.service.BookingService;
 import moviebooking.service.ScheduleService;
@@ -37,8 +39,8 @@ public class Main {
             if (user instanceof Customer) {
                 new CustomerMenu((Customer) user, scheduleService, bookingService).start();
             } else {
-                // the admin screen gets plugged in here
-                JOptionPane.showMessageDialog(null, "The admin menu is coming soon.");
+                // Open the admin dashboard
+                new AdminMenu((Admin) user, scheduleService).start();
             }
         });
     }
