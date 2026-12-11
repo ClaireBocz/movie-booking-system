@@ -29,6 +29,7 @@ import javax.swing.JTable;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.WindowConstants;
+import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -42,6 +43,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -116,6 +118,11 @@ public class CustomerMenu {
     private final JTable historyTable = new JTable(historyModel);
     private final JLabel historyInfoLabel = new JLabel(" ");
     private final JButton bookButton = new JButton("Book Seats");
+
+    // Cancel Booking: the bookings in the same order as the table rows,
+    // so row number i in the table is shownBookings.get(i)
+    private List<Booking> shownBookings = new ArrayList<>();
+    private final JButton cancelButton = new JButton("Cancel Booking");
 
     public CustomerMenu(Customer customer, ScheduleService scheduleService, BookingService bookingService) {
         this.customer = customer;
@@ -287,6 +294,10 @@ public class CustomerMenu {
     private void showBookings(List<Booking> bookings) {
         List<Booking> newestFirst = new ArrayList<>(bookings);
         Collections.reverse(newestFirst);
+        // Group them: upcoming first, then past, then cancelled at the bottom.
+        // (Java's sort keeps the newest-first order inside each group.)
+        newestFirst.sort(Comparator.comparingInt(CustomerMenu::historyGroup));
+        shownBookings = newestFirst;   // remember which booking is in which row
 
         historyModel.setRowCount(0);
         for (Booking b : newestFirst) {
@@ -310,6 +321,68 @@ public class CustomerMenu {
         } else {
             historyInfoLabel.setText(newestFirst.size() + " booking(s)");
         }
+        updateCancelButton();   // the table was redrawn, so nothing is selected anymore
+    }
+
+    // Cancel Booking: asks "are you sure?", then cancels through BookingService
+    public void cancelBooking(Booking booking) {
+        if (booking == null) {
+            return;
+        }
+        Showtime s = booking.getShowtime();
+        String summary = s.getMovie().getTitle() + "\n"
+                + s.getStart().format(DATE_FORMAT) + " at " + s.getStart().format(TIME_FORMAT) + "\n"
+                + "Seats: " + seatNames(booking.getSeats()) + "\n"
+                + "Total: $" + String.format("%.2f", booking.getTotalPrice());
+
+        int answer = JOptionPane.showConfirmDialog(frame,
+                "Cancel booking " + booking.getId() + "?\n\n" + summary,
+                "Cancel Booking", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (answer != JOptionPane.YES_OPTION) {
+            return;   // they changed their mind
+        }
+
+        try {
+            bookingService.cancelBooking(customer, booking);
+            showBookingCancelled(booking);
+        } catch (ValidationException ex) {
+            JOptionPane.showMessageDialog(frame, ex.getMessage(), "Could not cancel",
+                    JOptionPane.ERROR_MESSAGE);
+        }
+        showBookings(bookingService.getBookingHistory(customer));   // refresh the table
+    }
+
+    private void showBookingCancelled(Booking booking) {
+        JOptionPane.showMessageDialog(frame, "Booking " + booking.getId() + " has been cancelled.\n"
+                + "Your seats have been released.", "Booking Cancelled", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    // The booking in the selected table row, or null if no row is selected
+    private Booking getSelectedBooking() {
+        int row = historyTable.getSelectedRow();
+        if (row < 0 || row >= shownBookings.size()) {
+            return null;
+        }
+        return shownBookings.get(row);
+    }
+
+    // Which group a booking is in on the history table: 0 = upcoming, 1 = past, 2 = cancelled
+    private static int historyGroup(Booking b) {
+        if (b.getStatus() == BookingStatus.CANCELLED) {
+            return 2;
+        }
+        if (b.getShowtime().hasStarted()) {
+            return 1;
+        }
+        return 0;
+    }
+
+    // The button only works for upcoming, confirmed bookings
+    private void updateCancelButton() {
+        Booking b = getSelectedBooking();
+        cancelButton.setEnabled(b != null
+                && b.getStatus() == BookingStatus.CONFIRMED
+                && !b.getShowtime().hasStarted());
     }
 
     // Builds the seat map: open seats can be clicked, taken seats are grayed out
@@ -504,11 +577,22 @@ public class CustomerMenu {
         historyTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         historyTable.getTableHeader().setReorderingAllowed(false);
         historyTable.setRowHeight(24);
+        historyTable.setDefaultRenderer(Object.class, new HistoryRowRenderer());
+
+        // Clicking a row turns the Cancel button on or off
+        historyTable.getSelectionModel().addListSelectionListener(e -> updateCancelButton());
+        cancelButton.setEnabled(false);
+        cancelButton.addActionListener(e -> cancelBooking(getSelectedBooking()));
+
+        // Bottom row: "3 booking(s)" on the left, Cancel Booking button on the right
+        JPanel bottom = new JPanel(new BorderLayout());
+        bottom.add(historyInfoLabel, BorderLayout.WEST);
+        bottom.add(cancelButton, BorderLayout.EAST);
 
         JPanel panel = new JPanel(new BorderLayout(0, 10));
         panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
         panel.add(new JScrollPane(historyTable), BorderLayout.CENTER);
-        panel.add(historyInfoLabel, BorderLayout.SOUTH);
+        panel.add(bottom, BorderLayout.SOUTH);
         return panel;
     }
 
@@ -533,6 +617,48 @@ public class CustomerMenu {
             super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
             if (value instanceof LocalDate date) {
                 setText(date.format(DATE_FORMAT));
+            }
+            return this;
+        }
+    }
+
+    // Controls how each cell in the history table looks:
+    // cancelled rows are gray and italic, and the Status column is colored
+    private class HistoryRowRenderer extends DefaultTableCellRenderer {
+        private static final Color GREEN = new Color(0, 130, 60);
+        private static final Color RED = new Color(190, 30, 30);
+
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+
+            // Start from the normal look, then change it below
+            setFont(table.getFont());
+            if (!isSelected) {
+                setForeground(table.getForeground());
+            }
+            if (row >= shownBookings.size()) {
+                return this;
+            }
+
+            int group = historyGroup(shownBookings.get(row));
+            boolean isStatusColumn = table.getColumnName(column).equals("Status");
+
+            if (group == 2) {                                   // cancelled
+                setFont(table.getFont().deriveFont(Font.ITALIC));
+            }
+            if (isStatusColumn) {
+                setFont(getFont().deriveFont(getFont().getStyle() | Font.BOLD));
+            }
+            if (!isSelected) {                                  // keep the normal highlight when selected
+                if (isStatusColumn && group == 0) {
+                    setForeground(GREEN);
+                } else if (isStatusColumn && group == 2) {
+                    setForeground(RED);
+                } else if (group != 0) {
+                    setForeground(Color.GRAY);                  // past and cancelled rows fade out
+                }
             }
             return this;
         }
