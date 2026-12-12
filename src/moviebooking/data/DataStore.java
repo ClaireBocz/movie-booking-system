@@ -248,4 +248,49 @@ public class DataStore {
         }
         return rows;
     }
+    public void addMovie(Movie item) throws IOException {
+        movies.add(item);
+        try { save(); } catch (IOException e) { movies.remove(item); throw e; }
+    }
+
+    public void removeMovie(String id) throws IOException {
+        for (int i = 0; i < movies.size(); i++) {
+            if (movies.get(i).getId().equals(id)) {
+                Movie item = movies.remove(i);
+                try { save(); } catch (IOException e) { movies.add(i, item); throw e; }
+                return;
+            }
+        }
+    }
+
+    public void addShowtime(Showtime item) throws IOException {
+        showtimes.add(item);
+        try { save(); } catch (IOException e) { showtimes.remove(item); throw e; }
+    }
+
+    public void removeShowtime(String id) throws IOException {
+        for (int i = 0; i < showtimes.size(); i++) {
+            if (showtimes.get(i).getId().equals(id)) {
+                Showtime item = showtimes.remove(i);
+                try { save(); } catch (IOException e) { showtimes.add(i, item); throw e; }
+                return;
+            }
+        }
+    }
+
+    public void addTheater(Theater item) throws IOException {
+        theaters.add(item);
+        try { save(); } catch (IOException e) { theaters.remove(item); throw e; }
+    }
+
+    public void removeTheater(String id) throws IOException {
+        for (int i = 0; i < theaters.size(); i++) {
+            if (theaters.get(i).getId().equals(id)) {
+                Theater item = theaters.remove(i);
+                try { save(); } catch (IOException e) { theaters.add(i, item); throw e; }
+                return;
+            }
+        }
+    }
+
 }
